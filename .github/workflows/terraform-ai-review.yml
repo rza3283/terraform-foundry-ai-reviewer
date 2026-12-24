@@ -1,0 +1,162 @@
+name: Terraform AI Review
+
+on:
+  pull_request:
+    paths:
+      - "**.tf"
+      - "**.tfvars"
+      - "scripts/**"
+      - "requirements.txt"
+      - ".github/workflows/terraform-ai-review.yml"
+
+# Least-privilege permissions: OIDC for Azure login + comment on PRs
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+# Cancel superseded runs when new commits are pushed to the same PR
+concurrency:
+  group: terraform-ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Validate & Run AI Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      TF_WORKING_DIR: ./infra                # Update to your Terraform directory
+      REPORT_PATH: ./reports/ai-audit.json   # Update to your script's JSON output path
+      PYTHON_SCRIPT: ./scripts/review.py     # Update to your orchestrator entrypoint
+      AZURE_FOUNDRY_PROJECT_ENDPOINT: ${{ vars.AZURE_FOUNDRY_PROJECT_ENDPOINT }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.x
+          terraform_wrapper: false
+
+      - name: Terraform format & validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Run Terraform AI Review Orchestrator
+        id: ai_review
+        continue-on-error: true
+        run: |
+          mkdir -p "$(dirname "$REPORT_PATH")"
+          python "$PYTHON_SCRIPT" \
+            --tf-dir "$TF_WORKING_DIR" \
+            --output "$REPORT_PATH"
+
+      - name: Upload JSON audit report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-ai-audit-pr-${{ github.event.pull_request.number }}
+          path: ${{ env.REPORT_PATH }}
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Post or update PR summary comment
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = process.env.REPORT_PATH;
+            const marker = '<!-- terraform-ai-review-comment -->';
+
+            let body = `${marker}\n### Terraform AI Review Summary\n\n`;
+
+            if (!fs.existsSync(reportPath)) {
+              body += 'Audit report was not generated. Check the workflow logs for errors.';
+            } else {
+              const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+              const findings = Array.isArray(report) ? report : (report.findings || []);
+
+              const counts = findings.reduce((acc, f) => {
+                const sev = String(f.severity || 'info').toLowerCase();
+                acc[sev] = (acc[sev] || 0) + 1;
+                return acc;
+              }, {});
+
+              body += `**Total Findings:** ${findings.length} | `
+                + `Critical: ${counts.critical || 0} | `
+                + `High: ${counts.high || 0} | `
+                + `Medium: ${counts.medium || 0} | `
+                + `Low: ${counts.low || 0}\n\n`;
+
+              if (findings.length > 0) {
+                body += '| Severity | Resource | Summary |\n| --- | --- | --- |\n';
+                for (const f of findings.slice(0, 15)) {
+                  const sev = f.severity || 'info';
+                  const res = f.resource_address || f.resource || 'general';
+                  const msg = String(f.summary || f.rationale || f.title || '')
+                    .replace(/\|/g, '\\|')
+                    .replace(/\n/g, ' ');
+                  body += `| ${sev} | \`${res}\` | ${msg} |\n`;
+                }
+                if (findings.length > 15) {
+                  body += `\n*Showing first 15 of ${findings.length} findings.*\n`;
+                }
+              } else {
+                body += 'No issues flagged in this pull request.\n';
+              }
+            }
+
+            body += `\nFull JSON report uploaded as artifact: \`terraform-ai-audit-pr-${context.issue.number}\``;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Fail job if AI review step failed
+        if: steps.ai_review.outcome == 'failure'
+        run: exit 1
