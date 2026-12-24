@@ -1,0 +1,33 @@
+{
+    "project": "TerraTutorial",
+    "terraform_files": [
+        {
+            "filename": "main.tf",
+            "path": "main.tf",
+            "content": "terraform {\n  required_providers {\n    azurerm = {\n      source  = \"hashicorp/azurerm\"\n      version = \"=5.0.0\"\n    }\n  }\n}\n\n# Configure the Microsoft Azure Provider\nprovider \"azurerm\" {\n  features {}\n}\n\n# Create a resource group\nresource \"azurerm_resource_group\" \"mtc-rg\" {\n  name     = \"mtc-resources\"\n  location = \"East Us\"\n  tags = {\n    environment = \"dev\"\n  }\n}\n\nresource \"azurerm_virtual_network\" \"mtc-vn\" {\n  name                = \"mtc-network\"\n  resource_group_name = azurerm_resource_group.mtc-rg.name\n  location            = azurerm_resource_group.mtc-rg.location\n  address_space       = [\"10.123.0.0/16\"]\n\n  tags = {\n    environment = \"dev\"\n  }\n}\n\nresource \"azurerm_subnet\" \"mtc-subnet\" {\n  name                 = \"mtc-subnet\"\n  resource_group_name  = azurerm_resource_group.mtc-rg.name\n  virtual_network_name = azurerm_virtual_network.mtc-vn.name\n  address_prefixes     = [\"10.123.0.0/24\"]\n}\n\nresource \"azurerm_network_security_group\" \"mtc-sg\" {\n  name                = \"mtg-security_group\"\n  resource_group_name = azurerm_resource_group.mtc-rg.name\n  location            = azurerm_resource_group.mtc-rg.location\n  tags = {\n    environment = \"dev\"\n  }\n}\n\n\nresource \"azurerm_network_security_rule\" \"dev-rule\" {\n  name                        = \"mtc-dev-rule\"\n  priority                    = 100\n  direction                   = \"Inbound\"\n  access                      = \"Allow\"\n  protocol                    = \"*\"\n  source_port_range           = \"*\"\n  destination_port_range      = \"*\"\n  source_address_prefix       = \"172.56.75.41/32\"\n  destination_address_prefix  = \"*\"\n  resource_group_name         = azurerm_resource_group.mtc-rg.name\n  network_security_group_name = azurerm_network_security_group.mtc-sg.name\n}\n"
+        }
+    ],
+    "validation_results": [
+        {
+            "command": "terraform fmt -check -recursive",
+            "success": true,
+            "returncode": 0,
+            "stdout": "",
+            "stderr": ""
+        },
+        {
+            "command": "terraform init -backend=false -input=false",
+            "success": true,
+            "returncode": 0,
+            "stdout": "\u001b[0m\u001b[1mInitializing provider plugins...\u001b[0m\n- Reusing previous version of hashicorp/azurerm from the dependency lock file\n- Using previously-installed hashicorp/azurerm v5.0.0\n\n\u001b[0m\u001b[1m\u001b[32mTerraform has been successfully initialized!\u001b[0m\u001b[32m\u001b[0m\n\u001b[0m\u001b[32m\nYou may now begin working with Terraform. Try running \"terraform plan\" to see\nany changes that are required for your infrastructure. All Terraform commands\nshould now work.\n\nIf you ever set or change modules or backend configuration for Terraform,\nrerun this command to reinitialize your working directory. If you forget, other\ncommands will detect it and remind you to do so if necessary.\u001b[0m",
+            "stderr": ""
+        },
+        {
+            "command": "terraform validate -no-color",
+            "success": true,
+            "returncode": 0,
+            "stdout": "Success! The configuration is valid.",
+            "stderr": ""
+        }
+    ]
+}
