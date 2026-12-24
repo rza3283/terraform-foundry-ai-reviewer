@@ -28,14 +28,19 @@ Static IaC validation (`terraform validate`) catches syntax and schema errors, b
 
 ```text
 terraform-foundry-ai-reviewer/
-├── .github/
-│   └── workflows/
-│       └── terraform-ai-review.yml   # PR validation, AI review, artifact upload, PR comment
-├── infra/                            # Terraform configurations under review
-├── scripts/
-│   └── review.py                     # Python orchestrator calling Microsoft Foundry
-├── samples/
-│   └── sample-audit-report.json      # Sanitized example output
 ├── .gitignore
+├── README.md
 ├── requirements.txt
-└── README.md
+├── main.py
+├── test-agent.py
+├── test_foundry.py
+├── analyzer/
+│   ├── __init__.py
+│   ├── agent_review.py
+│   ├── foundry_client.py
+│   ├── report.py
+│   ├── terraform_reader.py
+│   └── validator.py
+└── reports/
+    ├── ai_review.json
+    └── latest_report.json
