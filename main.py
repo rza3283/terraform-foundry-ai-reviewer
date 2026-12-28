@@ -6,7 +6,7 @@ from analyzer.validator import validate_terraform_project
 
 
 # Locate the Terraform project (parent directory)
-PROJECT_PATH = Path(__file__).resolve().parent.parent
+PROJECT_PATH = Path(__file__).resolve().parent / "infra"
 
 # Store generated reports in this application folder
 REPORT_PATH = Path(__file__).resolve().parent / "reports" / "latest_report.json"
