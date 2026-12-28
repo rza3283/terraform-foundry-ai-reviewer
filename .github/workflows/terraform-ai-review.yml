@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 15
 
     env:
-      TF_WORKING_DIR: ./tests/fixtures              # Update to your Terraform directory
       REPORT_PATH: ./reports/ai-audit.json   # Update to your script's JSON output path
       PYTHON_SCRIPT: ./scripts/review.py     # Update to your orchestrator entrypoint
       FOUNDRY_PROJECT_ENDPOINT: ${{ vars.FOUNDRY_PROJECT_ENDPOINT }}
@@ -37,6 +36,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Locate Terraform configuration
+        id: terraform_dir
+        run: |
+          if [ -d ./infra ]; then
+            echo "path=./infra" >> "$GITHUB_OUTPUT"
+          elif [ -d ./tests/fixtures ]; then
+            echo "path=./tests/fixtures" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No Terraform configuration directory found (expected ./infra or ./tests/fixtures)"
+            exit 1
+          fi
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -44,7 +55,7 @@ jobs:
           terraform_wrapper: false
 
       - name: Terraform format & validate
-        working-directory: ${{ env.TF_WORKING_DIR }}
+        working-directory: ${{ steps.terraform_dir.outputs.path }}
         run: |
           terraform fmt -check -recursive
           terraform init -backend=false
@@ -71,6 +82,8 @@ jobs:
       - name: Run Terraform AI Review Orchestrator
         id: ai_review
         continue-on-error: true
+        env:
+          TF_WORKING_DIR: ${{ steps.terraform_dir.outputs.path }}
         run: |
           mkdir -p "$(dirname "$REPORT_PATH")"
           python "$PYTHON_SCRIPT" \
